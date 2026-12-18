@@ -8,21 +8,21 @@
 
 ## Database Tables
 
-| Table Name | Purpose and Important Fields |
-|---|---|
-| transactions | Stores cleaned purchase and sales records, including transaction date, type, variety, grade, quantity, unit, rate, amount, crop year and farmer/buyer codes. Original transaction descriptions and original purchase polishing status will also be preserved. |
-| farmers | Stores unique farmer codes for identifying purchase parties without exposing personal information. |
-| buyers | Stores unique buyer codes for identifying sales parties without exposing personal information. |
-| markets | Stores market identifiers and standardized market names such as Erode and Nizamabad. |
-| calendar | Stores date, month, year and other calendar details for time-based analysis. |
-| daily_market_prices | Stores daily minimum, maximum and modal prices, arrivals, market, commodity variety, source and download date. |
+| Table Name          | Purpose and Important Fields                                                                                                                                                                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| transactions        | Stores cleaned purchase and sales records, including transaction date, type, variety, grade, quantity, unit, rate, amount, crop year and farmer/buyer codes. Original transaction descriptions and original purchase polishing status will also be preserved. |
+| farmers             | Stores unique farmer codes for identifying purchase parties without exposing personal information.                                                                                                                                                            |
+| buyers              | Stores unique buyer codes for identifying sales parties without exposing personal information.                                                                                                                                                                |
+| markets             | Stores market identifiers and standardized market names such as Erode and Nizamabad.                                                                                                                                                                          |
+| calendar            | Stores date, month, year and other calendar details for time-based analysis.                                                                                                                                                                                  |
+| daily_market_prices | Stores daily minimum, maximum and modal prices, arrivals, market, commodity variety, **grade**, source and download date. The grade field supports grade-specific market price matching.                                                                      |
 
 Raw transaction files will be preserved unchanged. Cleaned tables will be generated through documented and repeatable data-processing steps.
 
 ## Measures
 
 1. Average purchase price per quintal by turmeric type, grade, and month.
-2. Compare each purchase transaction's price per quintal with the Erode daily modal market price for the same trading date and corresponding turmeric type and grade, wherever available.
+2. Finger turmeric purchase prices must only be compared against finger turmeric market prices, and bulb turmeric purchase prices must only be compared against bulb turmeric market prices. Cross-grade comparisons are strictly prohibited. Each comparison must use its respective grade-specific modal price.
 3. Average sale price per quintal by buyer and turmeric type.
 4. Buyer payment delay in days, calculated from the sale date to payment date.
 5. Weekly Erode market arrivals compared with daily modal prices.
@@ -41,7 +41,7 @@ Raw transaction files will be preserved unchanged. Cleaned tables will be genera
 3. When Agmarknet does not provide a separate bulb modal price, calculate it as 88% of the Erode finger modal price.
 4. Finger and bulb prices must never be compared against each other.
 5. Mixed finger and bulb lots will be classified as bulb and compared using the bulb price.
-6. All price comparisons will use the corresponding turmeric type and grade. Finger transactions will use finger prices, and bulb transactions will use bulb prices.
+6. All price comparisons will use the corresponding turmeric type and exact grade. Finger transactions will use finger prices, and bulb transactions will use bulb prices. A transaction must be matched only with the modal price for the same type and grade.
 7. The same corresponding turmeric type and grade separation will be maintained in purchase and selling price comparisons.
 
 ## Data Quality Checks
@@ -58,7 +58,7 @@ Raw transaction files will be preserved unchanged. Cleaned tables will be genera
 10. Ensure that all market prices use the correct unit of rupees per quintal and arrivals have documented units.
 11. Stop the data-processing run when a mandatory validation check fails.
 12. Ensure farmer names and mobile numbers are not exposed in reports, dashboards, logs or GitHub files.
-13. Verify that finger transactions are compared only with finger prices and bulb transactions only with bulb prices.
+13. Verify that finger transactions are compared only with finger prices and bulb transactions only with bulb prices, using the exact corresponding grade-specific modal price; flag cross-type or cross-grade matches.
 14. Ensure that the original unpolished purchase status is retained even if the turmeric is polished later.
 
 ## Confirmed Client Decisions
@@ -96,6 +96,15 @@ The following additional decisions were confirmed through Karthikeyan S's feedba
 - **Status:** Revised Draft – Pending Client Approval
 - **Approval date:** Pending
 
+## Data Processing Rules
+
+1. Preserve the original purchase condition (Polished or Unpolished) as recorded at the time of purchase.
+2. If a lot purchased as Unpolished is polished later, its original purchase condition must remain Unpolished. Do not overwrite or reclassify the original purchase condition.
+3. Record every subsequent polishing activity separately from the original purchase record, including the activity date and the available lot reference/details.
+4. Preserve the raw source data unchanged. Store the original purchase condition and subsequent polishing activity in distinct fields or records so that the purchase-time classification remains auditable.
+5. For market-price matching, use the same turmeric type and exact grade as the transaction. Do not use a finger modal price for bulb transactions or a modal price belonging to a different grade.
+6. When a separate bulb modal price is unavailable, derive the bulb modal price as 88% of the Erode finger modal price and label the derived value as an estimate.
+
 ## Table Construction
 
 1. Load the original monthly transaction CSV files without modifying them.
@@ -124,7 +133,7 @@ The original raw files will remain unchanged, and input and output row counts wi
 
 - **Primary source:** Agmarknet daily market reports for Erode and Nizamabad.
 - **Secondary sources:** CEDA Agri Market Data and data.gov.in for cross-checking or filling documented gaps.
-- Record the source, download date, market, variety, price unit and arrivals unit.
+- Record the source, download date, market, variety, **grade**, price unit and arrivals unit. Store grade with each daily market-price record so that comparisons can be matched at the same grade.
 - Use the Erode modal price as the finger modal price for finger turmeric.
 - **Agmarknet bulb-price fallback note:** When Agmarknet does not provide a separate bulb modal price for the relevant market and trading date, use the Erode finger modal price as the reference finger price and calculate the bulb modal price as 88% of that finger modal price.
 - The calculated bulb modal price is a derived estimate, not a separately reported Agmarknet bulb price. It will be clearly labelled as **Estimated bulb modal price (88% of finger modal price)** in analysis, comparisons and reports wherever this fallback is applied.
@@ -135,22 +144,26 @@ The original raw files will remain unchanged, and input and output row counts wi
 
 ## Decision Log
 
-The following assumptions and decisions will be recorded for future reference:
+This is the separate decision log for confirmed client requirements and the processing assumptions used to implement them. Each entry records the decision, the assumption or rule applied, and its impact on data processing.
 
-| Date | Decision / Assumption | Source |
-|---|---|---|
-| 15 December 2026 | Mixed finger and bulb lots are classified as bulb. | Client confirmation |
-| 15 December 2026 | New = 2025–26 and Old = 2024–25. | Client confirmation |
-| 15 December 2026 | Main CURCUMIN column takes priority; remarks are used only when the main column is blank. | Client confirmation |
-| 15 December 2026 | Standardize transaction descriptions while preserving original wording. | Client confirmation |
-| 15 December 2026 | Incomplete variety, grade or crop year details are marked as Unknown. | Client confirmation |
-| 15 December 2026 | Retain the existing monthly stock and sales report format unless a clear reason for change exists. | Client confirmation |
-| 15 December 2026 | Use Erode modal price for finger and 88% of finger modal price for bulb when separate bulb prices are unavailable. | Client confirmation |
-| 15 December 2026 | Use the December 2025 opening balance available in the records. | Client confirmation |
-| 18 December 2026 | Compare finger and bulb separately using their corresponding prices and grades. Never compare one type against the other's price. | Client feedback |
-| 18 December 2026 | Mixed lots classified as bulb must use the bulb modal price. | Client feedback |
-| 18 December 2026 | Preserve unpolished purchase status even if the turmeric is polished later; record polishing separately. | Client feedback |
-| 18 December 2026 | When a separate bulb modal price is unavailable, derive it as 88% of the Erode finger modal price and label it as an estimate in analysis and reports. | Client-confirmed pricing rule; documentation clarification |
+| No. | Date             | Client requirement / decision                                                                                                                                          | Assumption or rule applied                                                                                                     | Impact on data processing                                                                                                                                                                 |
+| --- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 18 December 2026 | Finger and bulb purchase prices must be compared only with their corresponding turmeric type and grade-specific market prices. Cross-grade comparisons are prohibited. | A valid price match requires the same turmeric type, grade, market and trading date.                                           | Add a **grade** field to `daily_market_prices`; match each transaction only to the modal price for its own type and grade. Flag mismatched comparisons.                                   |
+| 2   | 18 December 2026 | Use the Erode finger modal price and derive a bulb modal price when Agmarknet does not provide a separate bulb modal price.                                            | The bulb modal price is estimated as 88% of the Erode finger modal price only when a separate bulb modal price is unavailable. | Calculate and label the derived value as **Estimated bulb modal price (88% of finger modal price)**. Use a separately reported bulb price when available.                                 |
+| 3   | 18 December 2026 | Mixed finger and bulb lots must be classified as bulb.                                                                                                                 | The lower-grade classification applies to mixed lots.                                                                          | Standardize mixed lots to bulb and use the corresponding bulb, grade-specific modal price for comparisons.                                                                                |
+| 4   | 18 December 2026 | New crop must map to 2025–26 and Old crop to 2024–25.                                                                                                                  | These crop-year mappings are fixed client-approved mappings.                                                                   | Standardize crop-year values during cleaning; do not infer a different crop year from incomplete information.                                                                             |
+| 5   | 18 December 2026 | The main CURCUMIN column takes priority; remarks are used only when the main column is blank.                                                                          | Remarks are a fallback source, not an alternative when the main column contains a value.                                       | Read the main CURCUMIN column first and consult remarks only for blank main-column values; preserve source values for traceability.                                                       |
+| 6   | 18 December 2026 | Preserve the original purchase condition (Polished or Unpolished), even if the lot is polished later. Record later polishing separately.                               | Purchase condition describes the lot at purchase time and must not be changed by later processing activity.                    | Retain the purchase-time condition in the original transaction record and store subsequent polishing activity separately without overwriting the original condition.                      |
+| 7   | 18 December 2026 | All client decisions, assumptions and processing impacts must be explicitly documented in a separate Decision Log.                                                     | The log is the traceable record of the rules used to clean, classify, match and analyse the data.                              | Maintain this section as a separate project record and update it whenever the client confirms or changes a rule; link each decision to the relevant processing rule and validation check. |
+
+### Earlier Client Decisions Retained in the Log
+
+| Date             | Decision / Assumption                                                                                  | Processing impact                                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| 15 December 2026 | Use the December 2025 opening balance available in the records.                                        | Use that balance as December 2025 opening stock and document its source; do not substitute an inferred value. |
+| 15 December 2026 | Standardize transaction descriptions while preserving their original wording.                          | Store the standardized category separately from the original transaction description.                         |
+| 15 December 2026 | Incomplete variety, grade or crop-year details are marked as Unknown.                                  | Do not infer missing details; flag Unknown values and avoid unsupported classifications.                      |
+| 15 December 2026 | Retain the existing monthly stock and sales report format unless there is a clear reason to change it. | Preserve the current report structure by default and document any justified changes.                          |
 
 ## Project Risks
 
