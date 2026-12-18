@@ -64,3 +64,39 @@ Raw transaction files will be preserved unchanged. Cleaned tables will be genera
 - **Prepared on:** 18 December 2026
 - **Status:** Draft – Pending Client Approval
 - **Approval date:** Pending
+## Table Construction
+
+1. Load the original monthly transaction CSV files without modifying them.
+2. Apply documented cleaning and standardization rules using Python and pandas.
+3. Validate the cleaned records before loading them into DuckDB.
+4. Generate the transactions table from validated transaction records.
+5. Generate farmers and buyers tables using unique party codes.
+6. Generate markets and calendar tables using standardized market and date information.
+7. Load public daily market prices and arrivals into the daily_market_prices table.
+8. Store cleaned outputs in a reproducible format using DuckDB and Parquet.
+
+## Row Reconciliation
+
+Every input row will be accounted for in one of three categories:
+
+- Loaded: Valid records accepted into the cleaned data.
+- Corrected: Records standardized using documented correction rules.
+- Set aside: Duplicate, test or invalid records excluded with a recorded reason.
+
+The original raw files will remain unchanged, and input and output row counts will be reconciled.
+
+## Public Market Data Sources
+
+- Primary source: Agmarknet daily market reports for Erode and Nizamabad.
+- Secondary sources: CEDA Agri Market Data and data.gov.in for cross-checking or filling documented gaps.
+- Record the source, download date, market, variety, price unit and arrivals unit.
+- Missing market dates will be documented rather than silently filled.
+
+## Project Risks
+
+1. Missing or inconsistent transaction details may affect classification and analysis.
+2. Separate bulb market prices may not be available for every trading date.
+3. Inconsistent crop-year and variety descriptions may require client clarification.
+4. Missing payment dates may affect buyer payment-delay calculations.
+5. Unclear polishing-cost information may affect holding-gain calculations.
+6. Missing public market data may limit daily price comparisons.
