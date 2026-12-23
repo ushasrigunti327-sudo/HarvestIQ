@@ -2,3 +2,8 @@
 __pycache__/
 *.py[cod]
 .env
+
+# HarvestIQ client data - keep private
+data/raw/
+data/processed/
+data/private/
