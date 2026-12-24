@@ -6,6 +6,40 @@
 - **Cleaning steps:** Preserve raw files unchanged; standardize dates, transaction types, varieties, grades, quantities and units; preserve original transaction descriptions separately; map New to 2025–26 and Old to 2024–25; classify mixed finger and bulb lots as bulb; use the main CURCUMIN column as the priority and remarks only when the main column is blank; preserve the original unpolished purchase status even if the turmeric is polished later; validate records; identify duplicates and invalid rows with reasons; mark incomplete details as Unknown.
 - **Output tables:** Transactions, farmers, buyers, markets, calendar, and daily public market prices and arrivals.
 
+## Quantity Standardisation
+
+**Standard Unit: Quintal (Qtl)**
+
+All quantity values in the cleaned transaction dataset will be standardised to quintals.
+
+1 quintal = 100 kg.
+
+The following conversion rules will be applied:
+
+| Original Unit | Conversion Rule | Standard Unit |
+|---|---|---|
+| Qtl | No conversion | Qtl |
+| Kg | Quantity / 100 | Qtl |
+| Bags | Quantity × 70 / 100 | Qtl |
+
+A standard bag is assumed to weigh 70 kg unless otherwise specified in the source records.
+
+Original raw files will remain unchanged. Original quantity and unit values will be retained for traceability, while cleaned quantity values will consistently use Qtl.
+
+Missing or unrecognised units will be flagged for review and will not be converted using unsupported assumptions.
+
+## Farmer Identifier Anonymisation and Data Privacy
+
+Farmer names and personal identifiers will be replaced with unique codes such as F001, F002 and F003 in all cleaned datasets.
+
+- Each farmer will receive one consistent identifier across all twelve monthly files.
+- Farmer names, phone numbers and addresses will not appear in cleaned tables, dashboard outputs, reports, logs, screenshots or repository files.
+- Buyer identifiers will also be represented using codes in the clean tables.
+- Any private identity mapping required for internal processing will be kept outside version control and will not be included in project outputs.
+- Raw client files will remain unchanged and excluded from Git version control.
+- Logs will contain only processing information, row counts, validation results and error summaries without personal information.
+
+Automated validation and privacy checks will be performed to verify quantity standardisation, identifier consistency and the absence of personal data in generated outputs.
 ## Database Tables
 
 | Table Name          | Purpose and Important Fields                                                                                                                                                                                                                                  |
