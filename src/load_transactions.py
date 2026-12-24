@@ -42,36 +42,50 @@ def main() -> None:
     PRIVATE_DIR.mkdir(parents=True, exist_ok=True)
 
     if not MANIFEST_PATH.exists():
-        raise FileNotFoundError(f"Baseline manifest not found: {MANIFEST_PATH}")
+        raise FileNotFoundError(
+            f"Baseline manifest not found: {MANIFEST_PATH}"
+        )
 
     manifest = pd.read_csv(MANIFEST_PATH, dtype={"File": str})
     files = sorted(RAW_DIR.glob("*.csv"))
 
     if len(files) != EXPECTED_FILES:
         raise RuntimeError(
-            f"Expected {EXPECTED_FILES} monthly CSV files, found {len(files)}."
+            f"Expected {EXPECTED_FILES} monthly CSV files, "
+            f"found {len(files)}."
         )
 
     expected_names = set(manifest["File"])
     actual_names = {file.name for file in files}
 
     if expected_names != actual_names:
-        raise RuntimeError("CSV filenames do not match the baseline manifest.")
+        raise RuntimeError(
+            "CSV filenames do not match the baseline manifest."
+        )
 
     # Verify the original files before loading.
     for file in files:
-        expected = manifest.loc[manifest["File"] == file.name].iloc[0]
+        expected = manifest.loc[
+            manifest["File"] == file.name
+        ].iloc[0]
+
         actual_hash = sha256_file(file)
         actual_rows = count_csv_rows(file)
 
         if actual_hash.upper() != str(expected["SHA256"]).upper():
-            raise RuntimeError(f"Checksum mismatch before loading: {file.name}")
+            raise RuntimeError(
+                f"Checksum mismatch before loading: {file.name}"
+            )
 
         if actual_rows != int(expected["DataRows"]):
-            raise RuntimeError(f"Row-count mismatch before loading: {file.name}")
+            raise RuntimeError(
+                f"Row-count mismatch before loading: {file.name}"
+            )
 
     print("Running transaction validation before loading...")
+
     validator = ROOT / "src" / "validate_transactions.py"
+
     subprocess.run(
         [sys.executable, str(validator)],
         cwd=ROOT,
@@ -90,11 +104,32 @@ def main() -> None:
             )
         """)
 
-        # Avoid accidentally duplicating rows when rerunning the script.
+        # Ensure the status column exists.
+        con.execute("""
+            ALTER TABLE raw_transactions
+            ADD COLUMN IF NOT EXISTS status VARCHAR DEFAULT ''
+        """)
+
+        # Preserve existing status labels before reloading.
+        existing_status = {
+            (source_file, int(row_number)): status
+            for source_file, row_number, status in con.execute("""
+                SELECT source_file, source_row_number, status
+                FROM raw_transactions
+                WHERE status IS NOT NULL
+                  AND TRIM(status) <> ''
+            """).fetchall()
+        }
+
+        # Avoid duplicating rows when rerunning the loader.
         con.execute("DELETE FROM raw_transactions")
 
         for file in files:
-            data = pd.read_csv(file, dtype=str, keep_default_na=False)
+            data = pd.read_csv(
+                file,
+                dtype=str,
+                keep_default_na=False,
+            )
 
             records = [
                 (
@@ -103,6 +138,10 @@ def main() -> None:
                     json.dumps(
                         row,
                         ensure_ascii=False,
+                    ),
+                    existing_status.get(
+                        (file.name, row_number),
+                        "",
                     ),
                 )
                 for row_number, row in enumerate(
@@ -114,18 +153,30 @@ def main() -> None:
             if records:
                 con.executemany(
                     """
-                    INSERT INTO raw_transactions
-                    VALUES (?, ?, ?)
+                    INSERT INTO raw_transactions (
+                        source_file,
+                        source_row_number,
+                        source_row_json,
+                        status
+                    )
+                    VALUES (?, ?, ?, ?)
                     """,
                     records,
                 )
 
             loaded_count = con.execute(
-                "SELECT COUNT(*) FROM raw_transactions WHERE source_file = ?",
+                """
+                SELECT COUNT(*)
+                FROM raw_transactions
+                WHERE source_file = ?
+                """,
                 [file.name],
             ).fetchone()[0]
 
-            expected = manifest.loc[manifest["File"] == file.name].iloc[0]
+            expected = manifest.loc[
+                manifest["File"] == file.name
+            ].iloc[0]
+
             expected_count = int(expected["DataRows"])
 
             if loaded_count != expected_count:
@@ -158,14 +209,35 @@ def main() -> None:
 
         # Verify raw files are unchanged after loading.
         for file in files:
-            expected = manifest.loc[manifest["File"] == file.name].iloc[0]
+            expected = manifest.loc[
+                manifest["File"] == file.name
+            ].iloc[0]
 
-            if sha256_file(file).upper() != str(expected["SHA256"]).upper():
+            if sha256_file(file).upper() != str(
+                expected["SHA256"]
+            ).upper():
                 raise RuntimeError(
                     f"Checksum changed during loading: {file.name}"
                 )
 
-        pd.DataFrame(log_records).to_csv(LOG_PATH, index=False)
+        pd.DataFrame(log_records).to_csv(
+            LOG_PATH,
+            index=False,
+        )
+
+        # Report final status counts.
+        status_counts = con.execute("""
+            SELECT
+                CASE
+                    WHEN status IS NULL OR TRIM(status) = ''
+                    THEN '(blank)'
+                    ELSE status
+                END AS status,
+                COUNT(*) AS row_count
+            FROM raw_transactions
+            GROUP BY 1
+            ORDER BY 1
+        """).fetchdf()
 
         print(f"Files loaded: {len(files)}")
         print(f"Expected rows: {expected_total}")
@@ -173,7 +245,9 @@ def main() -> None:
         print(f"Difference:    {expected_total - total_loaded}")
         print(f"Database:      {DB_PATH}")
         print(f"Load log:      {LOG_PATH}")
-        print("All source checksums verified.")
+        print("\nRows by status:")
+        print(status_counts.to_string(index=False))
+        print("\nAll source checksums verified.")
 
     finally:
         con.close()
