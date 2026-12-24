@@ -1,0 +1,19 @@
+column,validation_rule
+TXN_NO,Must not be blank
+TXN_DATE,Must be a valid date in a supported source format
+TYPE,Must be a recognized transaction type; unknown values require review
+PARTY_CODE,Must not be blank
+PARTY_NAME,Must not be blank
+MOBILE,"If provided, must contain a plausible phone number; review before normalization"
+VILLAGE,Must not be blank
+VARIETY,Must match a recognized variety or be flagged for review
+GRADE,Must match a recognized grade or be flagged for review
+QTY,Must be numeric and greater than zero
+UNIT,"Must be one of the recognized units: BAGS, QTL, KG"
+RATE,Must be numeric and greater than zero
+AMOUNT,Must be numeric and greater than zero
+MARKET,Must not be blank
+PAY_DATE,"If provided, must be a valid date in a supported source format"
+REMARKS,Optional; preserve the original value
+CROP_YEAR,Must be recognized or flagged for review; blanks must be recorded
+CURCUMIN,"If provided, must be numeric or an explicitly accepted source label; confirm accepted labels and range with the business"

@@ -3,6 +3,8 @@ from pathlib import Path
 import hashlib
 import csv
 import json
+import subprocess
+import sys
 
 import duckdb
 import pandas as pd
@@ -67,6 +69,14 @@ def main() -> None:
 
         if actual_rows != int(expected["DataRows"]):
             raise RuntimeError(f"Row-count mismatch before loading: {file.name}")
+
+    print("Running transaction validation before loading...")
+    validator = ROOT / "src" / "validate_transactions.py"
+    subprocess.run(
+        [sys.executable, str(validator)],
+        cwd=ROOT,
+        check=True,
+    )
 
     con = duckdb.connect(str(DB_PATH))
     log_records = []
