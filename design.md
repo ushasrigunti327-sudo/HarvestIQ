@@ -174,3 +174,42 @@ This is the separate decision log for confirmed client requirements and the proc
 5. Missing public market data may limit daily price comparisons.
 6. Inconsistent source records may require documented corrections and client review.
 7. Incorrect separation of finger and bulb prices may lead to inaccurate market comparisons. This will be prevented through separate price comparison rules and validation checks.
+
+## BRD Measure Definitions, SQL Mapping, and Availability
+
+### Build command
+
+Run `python .\src\build_duckdb.py` from the project root. The script executes the documented SQL files in order and verifies that the expected result tables exist and contain rows.
+
+### Measure definitions
+
+| BRD measure | Definition | SQL file | Result table | Current status |
+|---|---|---|---|---|
+| Clean transaction data | Parse and standardize transaction dates, categories, quantities, rates, and amounts | `sql/01_clean_transactions.sql` | `transactions_clean` | Built: 2,476 rows |
+| Average purchase price | Total purchase amount divided by total converted quantity, grouped by month, turmeric type, and grade; simple average of source rates also retained | `sql/02_financial_measures.sql` | `purchase_price_monthly` | Built: 246 groups |
+| Average sale price by buyer | Total sale amount divided by total converted quantity, grouped by month, buyer code, turmeric type, and grade | `sql/02_financial_measures.sql` | `sale_price_by_buyer` | Built: 389 groups |
+| Buyer payment delay | Calendar days between sale transaction date and payment date | `sql/02_financial_measures.sql` | `payment_delay` | 510 sale records; missing and invalid dates require review |
+| Monthly stock movement | Purchases less sales by month, turmeric type, and crop year | `sql/02_financial_measures.sql` | `monthly_stock_movements` | Built: 108 groups; movements are not actual inventory balances |
+| Opening and closing stock | Opening balance plus purchases less sales, reconciled to verified stock records | `sql/02_financial_measures.sql` | `monthly_stock_movements` | Not verifiable until opening balances and inventory reconciliation are supplied |
+| Daily Erode market prices | Available daily minimum, maximum, and modal prices with market, variety, grade, date, unit, and source | `sql/03_market_measures.sql` | `market_prices_daily` | 314 rows; partial date coverage |
+| Daily Erode arrivals | Daily reported arrivals by market, commodity, date, quantity, and unit | `sql/03_market_measures.sql` | `market_arrivals_daily` | 314 rows; partial date coverage |
+| Weekly arrivals versus daily modal price | Sum reported arrivals and summarize available daily modal prices by market and week | `sql/03_market_measures.sql` | `weekly_arrivals_vs_prices` | 100 groups; coverage depends on available source records |
+| Transaction-to-market price gap | Transaction price minus the verified modal price for the same date, market, turmeric type, and grade | `sql/03_market_measures.sql` | `transaction_market_price_comparison` | Status table built; verified price gaps not yet calculated |
+| FIFO holding gain after costs | Sale proceeds compared with matched purchase-lot cost and market benchmark, less applicable holding and polishing costs | Not yet implemented as a verified calculation | Not yet available | Blocked by missing verified lot allocation, opening inventory, and cost basis |
+
+### Data limitations and assumptions
+
+- The source transaction files cover December 2025 through November 2026. Available Erode Agmarknet data begins on 25 March 2026, so market comparisons cannot cover the full transaction period.
+- Agmarknet variety and grade labels have not been verified as equivalent to the transaction turmeric types and grades. A verified crosswalk is required before calculating price gaps.
+- Do not infer a bulb modal price from 88% of finger modal price until the applicable client rule and matching conditions are implemented and verified.
+- The conversion of one bag to 70 kg is a working assumption and requires confirmation.
+- Crop-year mappings for `Old` and `New` are provisional. Numeric crop-year labels and missing values require clarification.
+- Missing payment dates and payment dates preceding sale dates must be reported explicitly rather than silently treated as valid delays.
+- Monthly purchase and sale movements do not establish physical stock balances without a verified opening balance and reconciliation.
+- FIFO holding gains must not be reported as calculated until purchase lots, inventory allocation, applicable costs, and market benchmarks can be verified.
+
+### Result-table validation
+
+The build script verifies that expected tables exist and contain rows. This does not prove that every measure is complete or that every result column is populated. Measure-specific checks must also examine missing values, invalid dates, matching status, units, and source coverage.
+
+Raw transaction and market source files must remain unchanged. Documented transformations belong in SQL; unresolved values and assumptions must remain visible in the results.

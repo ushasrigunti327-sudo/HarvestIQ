@@ -26,7 +26,7 @@ SELECT
 
     CASE
         WHEN LOWER(COALESCE(json_extract_string(source_row_json, '$.REMARKS'), ''))
-             LIKE '%mixed finger bulb%' THEN 'BULB'
+            LIKE '%mixed finger bulb%' THEN 'UNKNOWN'
         WHEN LOWER(COALESCE(json_extract_string(source_row_json, '$.VARIETY'), ''))
              LIKE '%bulb%' THEN 'BULB'
         WHEN LOWER(COALESCE(json_extract_string(source_row_json, '$.VARIETY'), ''))
