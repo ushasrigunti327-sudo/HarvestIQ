@@ -1,215 +1,351 @@
 # HarvestIQ – Design Document
 
-## Data flow
+## 1. Project Overview
 
-- **Input files:** Twelve monthly turmeric transaction CSV files (December 2025 to November 2026), along with public daily turmeric price and arrivals data for Erode and Nizamabad.
-- **Cleaning steps:** Preserve raw files unchanged; standardize dates, transaction types, varieties, grades, quantities and units; preserve original transaction descriptions separately; map New to 2025–26 and Old to 2024–25; classify mixed finger and bulb lots as bulb; use the main CURCUMIN column as the priority and remarks only when the main column is blank; preserve the original unpolished purchase status even if the turmeric is polished later; validate records; identify duplicates and invalid rows with reasons; mark incomplete details as Unknown.
-- **Output tables:** Transactions, farmers, buyers, markets, calendar, and daily public market prices and arrivals.
+- **Project:** HarvestIQ Phase 1
+- **Client:** Bhavani Turmeric Traders
+- **Purpose:** Build a repeatable data-processing and analytics workflow for turmeric transactions, market prices, arrivals, payment delays, stock movements, and market comparisons.
+- **Transaction period:** December 2025 to November 2026.
+- **Primary public market data source:** Agmarknet.
+- **Database:** DuckDB.
+- **Processing:** Python, pandas, and SQL.
+- **Document status:** Revised Draft – Pending Client Approval.
 
-## Database Tables
+This document describes the implemented processing rules, result tables, business measures, assumptions, and outstanding data limitations. A result table existing does not necessarily mean that every business measure is fully verified.
 
-| Table Name          | Purpose and Important Fields                                                                                                                                                                                                                                  |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| transactions        | Stores cleaned purchase and sales records, including transaction date, type, variety, grade, quantity, unit, rate, amount, crop year and farmer/buyer codes. Original transaction descriptions and original purchase polishing status will also be preserved. |
-| farmers             | Stores unique farmer codes for identifying purchase parties without exposing personal information.                                                                                                                                                            |
-| buyers              | Stores unique buyer codes for identifying sales parties without exposing personal information.                                                                                                                                                                |
-| markets             | Stores market identifiers and standardized market names such as Erode and Nizamabad.                                                                                                                                                                          |
-| calendar            | Stores date, month, year and other calendar details for time-based analysis.                                                                                                                                                                                  |
-| daily_market_prices | Stores daily minimum, maximum and modal prices, arrivals, market, commodity variety, **grade**, source and download date. The grade field supports grade-specific market price matching.                                                                      |
+## 2. Data Flow
 
-Raw transaction files will be preserved unchanged. Cleaned tables will be generated through documented and repeatable data-processing steps.
+1. Preserve original monthly transaction CSV files unchanged.
+2. Load the twelve monthly transaction files into the raw transaction table.
+3. Retain source file names, source row numbers, original source values, and transaction status.
+4. Standardize transaction dates, transaction types, quantities, units, turmeric type, grade, crop year, rates, amounts, and payment dates.
+5. Keep unknown or incomplete classifications explicitly marked as Unknown.
+6. Validate transaction data and document data-quality issues.
+7. Load available public daily market prices and arrivals.
+8. Generate financial, stock-movement, market, and payment-delay result tables using SQL.
+9. Validate result-table row counts, missing values, matching status, and known limitations.
+10. Publish only documented, privacy-safe outputs and reports.
 
-## Measures
+### Current Processing Rules
 
-1. Average purchase price per quintal by turmeric type, grade, and month.
-2. Finger turmeric purchase prices must only be compared against finger turmeric market prices, and bulb turmeric purchase prices must only be compared against bulb turmeric market prices. Cross-grade comparisons are strictly prohibited. Each comparison must use its respective grade-specific modal price.
-3. Average sale price per quintal by buyer and turmeric type.
-4. Buyer payment delay in days, calculated from the sale date to payment date.
-5. Weekly Erode market arrivals compared with daily modal prices.
-6. Month-end stock quantity by turmeric type, including opening stock, purchases, sales, and closing stock.
-7. Holding gain calculated by comparing the sale value with the corresponding Erode market price during the purchase month, after deducting applicable holding costs.
-8. Separate reporting of old-crop stock.
-9. Apply FIFO (First In, First Out) within each turmeric type for holding-period calculations.
-10. Apply the specified holding cost of ₹90 per quintal per month and polishing cost of ₹150 per quintal once, subject to client clarification.
-11. When separate Erode bulb prices are unavailable, calculate the bulb modal price as 88% of the finger modal price.
-12. Include buying and selling price comparisons against Erode market prices to help the client evaluate whether to sell sooner or hold stock.
+- Raw transaction records are not edited to make the analysis appear complete.
+- Transaction types are standardized into PURCHASE and SALE where recognized.
+- Quantities are converted into quintals using the implemented unit conversion rules.
+- One bag is currently treated as 70 kg. This remains an assumption pending confirmation.
+- New crop is mapped to 2025-26 and Old crop to 2024-25.
+- Mixed finger and bulb records explicitly identified by the current cleaning rule remain UNKNOWN. They must not be silently classified as bulb unless the confirmed client rule is implemented and validated for those records.
+- Missing or uncertain turmeric classifications remain UNKNOWN.
+- The original purchase condition must not be overwritten by later polishing activity.
+- Financial measures use transaction amounts and converted quantities where applicable.
+- Missing payment dates, incomplete party codes, and unmatched market prices remain visible in the results.
+- The transaction-to-Erode comparison uses a same-date Erode RM benchmark, not an inferred match to the transaction's recorded market.
+- Financial amount/rate consistency checks are diagnostic only. Flagged source values are not automatically changed.
 
-### Separate Finger and Bulb Price Comparisons
+## 3. Database and Result Tables
 
-1. Finger turmeric purchases will be compared only with the Erode finger modal price.
-2. Bulb turmeric purchases will be compared only with the Erode bulb modal price.
-3. When Agmarknet does not provide a separate bulb modal price, calculate it as 88% of the Erode finger modal price.
-4. Finger and bulb prices must never be compared against each other.
-5. Mixed finger and bulb lots will be classified as bulb and compared using the bulb price.
-6. All price comparisons will use the corresponding turmeric type and exact grade. Finger transactions will use finger prices, and bulb transactions will use bulb prices. A transaction must be matched only with the modal price for the same type and grade.
-7. The same corresponding turmeric type and grade separation will be maintained in purchase and selling price comparisons.
+| Table                                 | SQL file                                                                 | Purpose                                                                                                                                                                              |
+| ------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `raw_transactions`                    | Monthly loading workflow                                                 | Retains original transaction-row data, source identifiers, and loading status.                                                                                                       |
+| `transactions_clean`                  | `sql/01_clean_transactions.sql`                                          | Standardized transaction dates, types, quantities, prices, turmeric type, grade, crop year, and payment dates.                                                                       |
+| `purchase_price_monthly`              | `sql/02_financial_measures.sql`                                          | Monthly purchase price by turmeric type and grade.                                                                                                                                   |
+| `sale_price_by_buyer`                 | `sql/02_financial_measures.sql`                                          | Monthly sale price grouped by buyer code, turmeric type, and grade.                                                                                                                  |
+| `payment_delay`                       | `sql/02_financial_measures.sql`                                          | Sale dates, payment dates, delay in days, and calculation status.                                                                                                                    |
+| `monthly_stock_movements`             | `sql/02_financial_measures.sql`                                          | Monthly purchases, sales, and net movement by turmeric type and crop year. This is not a physical inventory balance.                                                                 |
+| `measure_availability`                | `sql/02_financial_measures.sql`, updated by `sql/03_market_measures.sql` | Tracks measure availability and explains limitations.                                                                                                                                |
+| `financial_consistency_review`        | `sql/02_financial_measures.sql`                                          | Flags transactions where source amount differs materially from converted quantity multiplied by source rate. This is a diagnostic review table, not an automatic correction process. |
+| `market_prices_daily`                 | `sql/03_market_measures.sql`                                             | Daily public market prices, market labels, variety, grade, units, and source.                                                                                                        |
+| `market_arrivals_daily`               | `sql/03_market_measures.sql`                                             | Daily reported market arrivals and units.                                                                                                                                            |
+| `weekly_arrivals_vs_prices`           | `sql/03_market_measures.sql`                                             | Weekly arrival totals alongside summaries of available daily modal prices.                                                                                                           |
+| `transaction_market_price_comparison` | `sql/03_market_measures.sql`                                             | Transaction-level comparison against the same-date Erode RM modal-price benchmark, with an indicative status and limitations.                                                        |
 
-## Data Quality Checks
+The existing implementation uses `transactions_clean` as the principal cleaned transaction table. Logical entities such as farmers, buyers, markets, and calendar dimensions are documented in the target design but must not be represented as implemented database tables unless they are actually created and verified.
 
-1. Verify that all 12 monthly transaction files are loaded successfully.
-2. Reconcile input row counts with processed records. Every row must be classified as accepted unchanged, corrected and accepted, or set aside with a reason.
-3. Validate transaction dates, transaction types, varieties, grades, quantities, units and rates.
-4. Identify exact duplicate records and invalid test rows. Record excluded rows with reasons.
-5. Verify quantity conversions into quintals using the approved unit conversion rules.
-6. Check missing values and document all corrections without modifying the original raw files.
-7. Validate public market data for positive prices and ensure minimum price <= modal price <= maximum price.
-8. Check that there is only one record per market, variety and trading date.
-9. Record missing market-data dates and their sources. Do not silently fill missing values.
-10. Ensure that all market prices use the correct unit of rupees per quintal and arrivals have documented units.
-11. Stop the data-processing run when a mandatory validation check fails.
-12. Ensure farmer names and mobile numbers are not exposed in reports, dashboards, logs or GitHub files.
-13. Verify that finger transactions are compared only with finger prices and bulb transactions only with bulb prices, using the exact corresponding grade-specific modal price; flag cross-type or cross-grade matches.
-14. Ensure that the original unpolished purchase status is retained even if the turmeric is polished later.
+## 4. BRD Measure Definitions and SQL Mapping
 
-## Confirmed Client Decisions
+| BRD measure                              | Definition and method                                                                                                                                                                        | SQL file                                                 | Result table                                   | Current status                                                                                                                                                                |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Clean transaction data                   | Standardize transaction dates, transaction types, quantities, units, rates, amounts, turmeric type, grade, and crop year.                                                                    | `sql/01_clean_transactions.sql`                          | `transactions_clean`                           | Built: 2,476 rows.                                                                                                                                                            |
+| Average purchase price                   | Total purchase amount divided by total converted purchase quantity, grouped by month, turmeric type, and grade. The simple average of source rates is also retained.                         | `sql/02_financial_measures.sql`                          | `purchase_price_monthly`                       | Built: 246 groups.                                                                                                                                                            |
+| Average sale price by buyer              | Total sale amount divided by total converted sale quantity, grouped by month, buyer code, turmeric type, and grade.                                                                          | `sql/02_financial_measures.sql`                          | `sale_price_by_buyer`                          | Built: 389 groups. Some buyer codes are missing.                                                                                                                              |
+| Buyer payment delay                      | Calendar days between the sale transaction date and payment date.                                                                                                                            | `sql/02_financial_measures.sql`                          | `payment_delay`                                | Built: 510 sale records; 472 have payment dates and 38 are missing payment dates.                                                                                             |
+| Monthly stock movement                   | Purchases minus sales, grouped by month, turmeric type, and crop year.                                                                                                                       | `sql/02_financial_measures.sql`                          | `monthly_stock_movements`                      | Built: 108 groups. Movement is not verified physical stock.                                                                                                                   |
+| Opening and closing stock                | Opening inventory plus purchases minus sales, reconciled to actual stock records.                                                                                                            | Not implemented as a verified balance                    | Not available as a verified balance            | Not verifiable without confirmed opening balances and inventory reconciliation.                                                                                               |
+| Daily Erode market prices                | Available daily minimum, maximum, and modal prices with date, market, variety, grade, unit, and source.                                                                                      | `sql/03_market_measures.sql`                             | `market_prices_daily`                          | Built: 314 rows; coverage is partial.                                                                                                                                         |
+| Daily market arrivals                    | Available daily reported arrivals by market, commodity, date, quantity, and unit.                                                                                                            | `sql/03_market_measures.sql`                             | `market_arrivals_daily`                        | Built: 314 rows; coverage is partial.                                                                                                                                         |
+| Weekly arrivals versus daily modal price | Weekly arrival totals and summaries of available daily modal prices.                                                                                                                         | `sql/03_market_measures.sql`                             | `weekly_arrivals_vs_prices`                    | Built: 100 groups.                                                                                                                                                            |
+| Purchase price versus Erode benchmark    | Transaction purchase price compared with the same-date Erode RM modal price. Finger uses the modal price; bulb uses 88% of that price when a separate bulb price is unavailable.             | `sql/03_market_measures.sql`                             | `transaction_market_price_comparison`          | Indicative comparison; type and grade equivalence are not fully verified.                                                                                                     |
+| Sale price versus Erode benchmark        | Transaction sale price compared with the same-date Erode RM modal-price benchmark, subject to type, price-unit, and grade limitations.                                                       | `sql/03_market_measures.sql`                             | `transaction_market_price_comparison`          | Indicative comparison; not a verified sale recommendation.                                                                                                                    |
+| Transaction price gap                    | Transaction price per quintal minus the applicable benchmark price per quintal. Positive values indicate a transaction price above the benchmark; negative values indicate a price below it. | `sql/03_market_measures.sql`                             | `transaction_market_price_comparison`          | Built: 2,476 transaction rows; 434 have a calculated indicative price gap.                                                                                                    |
+| Financial consistency diagnostic         | Compare `amount_source` with `quantity_qtl × rate_source`. Flag differences greater than the larger of ₹1 or 1% of the source amount.                                                        | `sql/02_financial_measures.sql`                          | `financial_consistency_review`                 | Built: 2,476 rows; 2,145 pass the diagnostic comparison and 331 are flagged for review. Passing is not proof of correctness; flagged records are not automatically corrected. |
+| Purchase-to-sale margin                  | A valid margin requires sale proceeds to be linked to the corresponding purchase quantity or lot and the applicable costs.                                                                   | Not implemented as a verified measure                    | Not available as a verified margin table       | Not verified. Do not treat a difference between unrelated average purchase and sale prices as realized profit.                                                                |
+| FIFO holding gain after costs            | Match sales to purchase inventory using FIFO within turmeric type, compare against the relevant market benchmark, and deduct applicable holding and polishing costs.                         | Not implemented as a verified calculation                | Not available as a verified holding-gain table | Blocked by unverified opening inventory, lot allocation, and cost basis.                                                                                                      |
+| Old-crop stock                           | Report old-crop inventory separately using verified opening stock and transaction movements.                                                                                                 | Partially represented in `sql/02_financial_measures.sql` | `monthly_stock_movements`                      | Crop-year movements exist; actual old-crop stock balance is not verified.                                                                                                     |
+| Data-quality reporting                   | Document invalid, incomplete, duplicate, test, and unmatched records, including their handling and counts.                                                                                   | Validation and loading workflows                         | Validation reports and loading reports         | Reports exist in the private project data; keep them traceable and do not publish private or personal data.                                                                   |
 
-The following decisions were confirmed by Karthikeyan S on 15 December 2026:
+### Current Market Comparison Counts
 
-1. Mixed finger and bulb turmeric lots will be classified as bulb.
-2. New crop will be mapped to 2025–26 and Old crop to 2024–25.
-3. The main CURCUMIN column will take priority. Remarks will be used only when the main column is blank.
-4. Different transaction descriptions such as Kharid and Purchase will be standardized under common categories while preserving the original wording separately.
-5. Incomplete information about variety, grade or crop year will be marked as Unknown rather than classified through assumptions.
-6. The existing monthly stock and sales report format will be retained unless there is a clear reason to change it. Any changes will be documented.
-7. Erode modal price will be used for finger turmeric. If separate bulb prices are unavailable, bulb price will be calculated as 88% of the finger modal price.
-8. The December 2025 opening stock will use the opening balance available in the records. This assumption will be recorded in the decision log.
+The latest verified build reported the following counts for `transaction_market_price_comparison`:
 
-The following additional decisions were confirmed through Karthikeyan S's feedback on 18 December 2026:
+| Check                                            |  Rows |
+| ------------------------------------------------ | ----: |
+| Total transaction rows                           | 2,476 |
+| Rows with a calculated indicative price gap      |   434 |
+| Rows without a same-date Erode price             | 1,629 |
+| Rows with unknown turmeric type and no benchmark |   413 |
+| Rows with multiple same-date Erode price records |     0 |
 
-9. Finger and bulb turmeric must be compared separately using their corresponding market prices and grades. They must never be compared against each other's prices.
-10. Mixed finger and bulb lots will be treated as bulb and compared using the bulb modal price.
-11. When Agmarknet does not provide a separate bulb modal price, the bulb modal price will be calculated as 88% of the Erode finger modal price.
-12. Unpolished purchases will retain their original unpolished status even if the turmeric is polished later. The later polishing activity will be recorded separately without changing the original purchase classification.
+The 434 indicative comparisons consist of:
 
-## Items Requiring Client Clarification
+- Purchases: 346 rows — 231 finger and 115 bulb.
+- Sales: 88 rows — 55 finger and 33 bulb.
 
-1. Confirm the method for calculating average purchase and sale prices, such as weighted average based on quantity or simple average of transaction rates.
-2. Clarify the polishing cost rule, because the brief says polishing cost by lot is not recorded but also specifies ₹150 per quintal once.
-3. Confirm how records with missing payment dates should be handled when calculating buyer payment delays.
+The comparison uses same-date Erode RM modal prices. The benchmark does not establish that the transaction occurred at Erode. Agmarknet variety and grade labels have not been verified as equivalent to the transaction categories. Therefore, the results must be described as indicative, not fully grade-verified comparisons.
 
-## Document Status
+The status categories should not be treated as mutually exclusive unless the query explicitly defines them that way.
+
+## 5. Market-Price Comparison Rules
+
+### 5.1 Reference Price
+
+1. Use the Erode RM modal price for the same transaction date when a valid record is available.
+2. Use the modal price in rupees per quintal only when the source unit is compatible with the transaction unit.
+3. For finger turmeric, use the Erode modal price as the reference.
+4. For bulb turmeric, use a separately reported bulb modal price when it is available and verified.
+5. If a separate bulb modal price is unavailable, the confirmed client rule permits an estimated bulb reference of 88% of the finger modal price.
+6. Keep the estimated bulb price labelled as an estimate.
+7. Do not assign a finger or bulb benchmark to transactions whose turmeric type is UNKNOWN.
+8. Do not silently invent mappings between transaction-market names and Agmarknet market names.
+9. A same-date Erode reference is a benchmark comparison, not proof of an exact transaction-market match.
+10. Do not claim that polished/unpolished grade matching is verified when the source labels do not support that conclusion.
+
+### 5.2 Price-Gap Interpretation
+
+The implemented transaction price is calculated as:
+
+`transaction price per quintal = transaction amount / converted quantity in quintals`
+
+The indicative price gap is:
+
+`price gap per quintal = transaction price per quintal - benchmark price per quintal`
+
+- A positive gap means the transaction price is higher than the reference price.
+- A negative gap means the transaction price is lower than the reference price.
+- A missing gap means a required value or matching condition was unavailable or failed validation.
+- A price gap alone is not a profit, margin, or holding-gain calculation.
+- The same comparison table contains purchase and sale transactions. Reports must filter by transaction type when interpreting buying and selling results.
+
+## 6. Financial Measures and Cost Assumptions
+
+### Purchase Price
+
+The weighted average purchase price is calculated as:
+
+`total purchase amount / total converted purchase quantity`
+
+The result is grouped by month, turmeric type, and grade. The simple average of source rates is retained separately and must not be confused with the weighted average.
+
+### Sale Price
+
+The weighted average sale price is calculated as:
+
+`total sale amount / total converted sale quantity`
+
+The result is grouped by month, buyer code, turmeric type, and grade.
+
+### Payment Delay
+
+Payment delay is calculated as:
+
+`payment date - sale transaction date`
+
+Missing payment dates remain missing. Payment dates before sale dates are flagged for review. They must not be silently interpreted as valid payment delays.
+
+### Stock Movement
+
+Net movement is calculated as:
+
+`purchased quantity - sold quantity`
+
+The current result is a transaction movement summary only. It does not establish the physical stock held at month-end.
+
+### Financial Consistency Diagnostic
+
+The `financial_consistency_review` table compares the recorded transaction amount with the amount implied by converted quantity and source rate:
+
+`expected amount = quantity_qtl × rate_source`
+
+`amount difference = amount_source - expected amount`
+
+A record is flagged when the absolute difference is greater than the larger of ₹1 or 1% of the absolute source amount. The check also identifies invalid quantities and missing rate/amount values.
+
+The latest verified build reported:
+
+| Diagnostic result             |  Rows |
+| ----------------------------- | ----: |
+| Total transactions checked    | 2,476 |
+| `PASS_DIAGNOSTIC_ONLY`        | 2,145 |
+| `REVIEW_RATE_AMOUNT_MISMATCH` |   331 |
+
+Interpretation and limitations:
+
+- `PASS_DIAGNOSTIC_ONLY` means only that the record passed this particular arithmetic check. It does not prove that the recorded rate, amount, or quantity is correct.
+- `REVIEW_RATE_AMOUNT_MISMATCH` identifies records requiring investigation; it does not prove which source field is incorrect.
+- The diagnostic assumes that the source rate is expressed per quintal and the source amount represents the transaction total. That convention must be confirmed.
+- Mixed rate scales, source-entry errors, unit conventions, or other causes may explain a mismatch; the diagnostic does not determine the cause.
+- Source values and original CSV files are not automatically modified.
+- Any correction must be supported by source evidence, documented, and reviewed before acceptance.
+
+### Holding Gain and Costs
+
+The client has specified a holding cost of ₹90 per quintal per month and a polishing cost of ₹150 per quintal once, subject to clarification of the applicable cost rules.
+
+A verified FIFO holding-gain measure requires:
+
+- A verified opening inventory balance.
+- Purchase quantities and costs attributable to inventory lots.
+- A reliable allocation of sales to purchase inventory.
+- The applicable holding period.
+- The polishing status and applicable polishing cost.
+- A valid market benchmark for the relevant turmeric type and grade.
+- Reconciliation of purchases, sales, and remaining stock.
+
+Until these requirements are satisfied, FIFO holding gain and realized profit must be reported as unavailable, not as zero.
+
+## 7. Data Quality and Reconciliation
+
+### Transaction Loading
+
+- Twelve monthly transaction files cover December 2025 through November 2026.
+- The latest monthly-loading verification recorded 2,476 expected rows and 2,476 loaded rows.
+- The loading workflow retains source identifiers and transaction status.
+- Accepted unchanged records, corrected-and-accepted records, and set-aside records must remain distinguishable.
+- Set-aside records must have documented reasons.
+- Raw source files must remain unchanged.
+
+### Validation
+
+The validation process checks:
+
+- Transaction identifiers and dates.
+- Transaction type.
+- Turmeric type, variety, and grade.
+- Quantity, unit, rate, and amount.
+- Crop year and payment date.
+- Duplicate and test records.
+- Missing party codes and other incomplete descriptive fields.
+- Market data dates, prices, units, and source coverage.
+- Arithmetic consistency between source amounts, source rates, and converted quantities.
+
+The current clean transaction summary reports:
+
+| Check                                           | Result |
+| ----------------------------------------------- | -----: |
+| Clean transaction rows                          |  2,476 |
+| Missing transaction numbers                     |      0 |
+| Missing transaction dates                       |      0 |
+| Unrecognized transaction types requiring review |      0 |
+| Missing converted quantities                    |      0 |
+| Missing source rates                            |      0 |
+| Missing source amounts                          |      0 |
+
+These checks do not imply that all descriptive fields are complete or that all business measures are verified. In particular, the presence of source rates and amounts does not establish that those values are mutually consistent.
+
+### Known Data-Quality Issues
+
+- Party codes, village names, and market names include incomplete or inconsistent values.
+- Crop-year values include records requiring review.
+- Duplicate candidates and possible test rows are tracked separately.
+- Payment dates are missing for some sale records.
+- Agmarknet coverage does not span the complete transaction period.
+- Transaction market labels do not provide verified exact matches to the Erode RM benchmark.
+- Turmeric variety and grade equivalence between transaction data and Agmarknet is not verified.
+- Unknown turmeric types remain unbenchmarked.
+- Physical stock balances and lot-level inventory allocation have not been verified.
+- The financial consistency diagnostic flags 331 of 2,476 records for source amount/rate review. These flags are not automatic corrections and require investigation against source evidence.
+
+Detailed issue counts must be taken from the latest validation reports rather than copied from an older run.
+
+## 8. Client Decisions and Assumptions
+
+The following decisions were documented from client feedback received on 15 and 18 December 2026:
+
+1. Standardize transaction descriptions such as Kharid and Purchase while retaining the original wording.
+2. Map New crop to 2025-26 and Old crop to 2024-25.
+3. Use the main CURCUMIN field as the priority and remarks only when the main field is blank.
+4. Mark incomplete information as Unknown rather than inventing classifications.
+5. Preserve the existing monthly stock and sales report format unless a documented reason justifies a change.
+6. Use Erode modal prices for finger turmeric.
+7. When a separate bulb modal price is unavailable, derive the bulb reference as 88% of the finger modal price.
+8. Keep finger and bulb comparisons separate.
+9. Preserve the original purchase-time polished/unpolished condition when later polishing occurs.
+10. Record later polishing activity separately where the required data is available.
+11. Use the December 2025 opening balance available in the records only after its source and value are verified.
+
+### Implementation Note
+
+The current cleaning SQL classifies records explicitly identified as mixed finger and bulb as UNKNOWN. This does not yet implement the documented client decision to classify all such mixed lots as bulb. The discrepancy must be reviewed before claiming full compliance with that decision.
+
+The current market-price comparison uses the same-date Erode RM benchmark and the 88% bulb estimate. It does not yet establish an exact grade-specific market match. That limitation must remain visible in reports.
+
+## 9. Items Requiring Clarification or Further Implementation
+
+1. Confirm the approved bag-to-kilogram conversion.
+2. Confirm the method for handling missing payment dates in summary reporting.
+3. Confirm the polishing-cost application rule and the availability of polishing activity records.
+4. Verify the source and value of the December 2025 opening stock balance.
+5. Establish whether purchase lots can be reliably linked to subsequent sales.
+6. Confirm whether a suitable grade crosswalk exists between transaction records and Agmarknet.
+7. Implement and validate a separate purchase-to-sale margin table if the source data supports a defensible measure.
+8. Implement verified FIFO inventory allocation before reporting holding gain.
+9. Review mixed-lot classification to ensure that the confirmed client rule is implemented correctly.
+10. Confirm market-data coverage requirements for Erode and Nizamabad across the full requested period.
+11. Confirm that the transaction source rate is consistently expressed per quintal and that the source amount is the transaction total before treating the financial consistency diagnostic as a definitive business rule.
+
+## 10. Build and Verification
+
+Run the build from the project root:
+
+`python src/build_duckdb.py`
+
+The build executes:
+
+1. `sql/01_clean_transactions.sql`
+2. `sql/02_financial_measures.sql`
+3. `sql/03_market_measures.sql`
+
+The build verifies that the expected tables exist and contain rows. The expected-table list includes `financial_consistency_review`. The build also prints the clean transaction summary and measure availability table.
+
+The latest successful build verified these result-table row counts:
+
+| Table                                 |  Rows |
+| ------------------------------------- | ----: |
+| `transactions_clean`                  | 2,476 |
+| `purchase_price_monthly`              |   246 |
+| `sale_price_by_buyer`                 |   389 |
+| `payment_delay`                       |   510 |
+| `monthly_stock_movements`             |   108 |
+| `measure_availability`                |     8 |
+| `market_prices_daily`                 |   314 |
+| `market_arrivals_daily`               |   314 |
+| `weekly_arrivals_vs_prices`           |   100 |
+| `transaction_market_price_comparison` | 2,476 |
+| `financial_consistency_review`        | 2,476 |
+
+A successful build confirms that the SQL executes and expected tables are populated. It does not independently prove that every column is non-empty, that every benchmark is valid, or that every BRD measure is fully implemented. Separate measure-level checks are required for missing values, calculation status, matching status, and source coverage.
+
+## 11. Privacy and Publication
+
+- Do not expose farmer names, mobile numbers, or other personal details in reports, dashboards, logs, or public GitHub files.
+- Publish only documented, privacy-safe project artefacts.
+- Keep raw transaction files, private manifests, and detailed sensitive review records out of the public repository.
+- Preserve source data unchanged and make transformations reproducible.
+- Do not fabricate missing prices, inventory balances, party identifiers, or profit measures.
+
+## 12. Document Status
 
 - **Project:** HarvestIQ – Phase 1
 - **Client:** Bhavani Turmeric Traders
 - **Document:** Design Document
-- **Prepared on:** 18 December 2026
+- **Prepared / revised:** 1 January 2027
 - **Status:** Revised Draft – Pending Client Approval
 - **Approval date:** Pending
-
-## Data Processing Rules
-
-1. Preserve the original purchase condition (Polished or Unpolished) as recorded at the time of purchase.
-2. If a lot purchased as Unpolished is polished later, its original purchase condition must remain Unpolished. Do not overwrite or reclassify the original purchase condition.
-3. Record every subsequent polishing activity separately from the original purchase record, including the activity date and the available lot reference/details.
-4. Preserve the raw source data unchanged. Store the original purchase condition and subsequent polishing activity in distinct fields or records so that the purchase-time classification remains auditable.
-5. For market-price matching, use the same turmeric type and exact grade as the transaction. Do not use a finger modal price for bulb transactions or a modal price belonging to a different grade.
-6. When a separate bulb modal price is unavailable, derive the bulb modal price as 88% of the Erode finger modal price and label the derived value as an estimate.
-
-## Table Construction
-
-1. Load the original monthly transaction CSV files without modifying them.
-2. Apply documented cleaning and standardization rules using Python and pandas.
-3. Preserve original transaction descriptions separately from standardized categories.
-4. Apply the confirmed client decisions for mixed lots, crop-year mapping and curcumin values.
-5. Preserve the original unpolished purchase status even if the turmeric is polished later. Record subsequent polishing activity separately.
-6. Validate the cleaned records before loading them into DuckDB.
-7. Generate the transactions table from validated transaction records.
-8. Generate farmers and buyers tables using unique party codes.
-9. Generate markets and calendar tables using standardized market and date information.
-10. Load public daily market prices and arrivals into the daily_market_prices table.
-11. Store cleaned outputs in a reproducible format using DuckDB and Parquet.
-
-## Row Reconciliation
-
-Every input row will be accounted for in one of three final categories:
-
-- Accepted unchanged: Valid records accepted without modification.
-- Corrected and accepted: Records standardized using documented correction rules and accepted into the cleaned data.
-- Set aside: Duplicate, test or invalid records excluded with a recorded reason.
-
-The original raw files will remain unchanged, and input and output row counts will be reconciled.
-
-## Public Market Data Sources
-
-- **Primary source:** Agmarknet daily market reports for Erode and Nizamabad.
-- **Secondary sources:** CEDA Agri Market Data and data.gov.in for cross-checking or filling documented gaps.
-- Record the source, download date, market, variety, **grade**, price unit and arrivals unit. Store grade with each daily market-price record so that comparisons can be matched at the same grade.
-- Use the Erode modal price as the finger modal price for finger turmeric.
-- **Agmarknet bulb-price fallback note:** When Agmarknet does not provide a separate bulb modal price for the relevant market and trading date, use the Erode finger modal price as the reference finger price and calculate the bulb modal price as 88% of that finger modal price.
-- The calculated bulb modal price is a derived estimate, not a separately reported Agmarknet bulb price. It will be clearly labelled as **Estimated bulb modal price (88% of finger modal price)** in analysis, comparisons and reports wherever this fallback is applied.
-- When a separate bulb modal price is available from the selected source for the relevant market and date, use that reported bulb price instead of the 88% estimate.
-- Finger and bulb transactions will be compared separately using their corresponding prices and grades. Finger transactions must use finger prices; bulb transactions must use bulb prices. They must never be compared against each other's prices.
-- Mixed lots classified as bulb will use the bulb modal price.
-- Missing market dates will be documented rather than silently filled.
-
-## Decision Log
-
-This is the separate decision log for confirmed client requirements and the processing assumptions used to implement them. Each entry records the decision, the assumption or rule applied, and its impact on data processing.
-
-| No. | Date             | Client requirement / decision                                                                                                                                          | Assumption or rule applied                                                                                                     | Impact on data processing                                                                                                                                                                 |
-| --- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | 18 December 2026 | Finger and bulb purchase prices must be compared only with their corresponding turmeric type and grade-specific market prices. Cross-grade comparisons are prohibited. | A valid price match requires the same turmeric type, grade, market and trading date.                                           | Add a **grade** field to `daily_market_prices`; match each transaction only to the modal price for its own type and grade. Flag mismatched comparisons.                                   |
-| 2   | 18 December 2026 | Use the Erode finger modal price and derive a bulb modal price when Agmarknet does not provide a separate bulb modal price.                                            | The bulb modal price is estimated as 88% of the Erode finger modal price only when a separate bulb modal price is unavailable. | Calculate and label the derived value as **Estimated bulb modal price (88% of finger modal price)**. Use a separately reported bulb price when available.                                 |
-| 3   | 18 December 2026 | Mixed finger and bulb lots must be classified as bulb.                                                                                                                 | The lower-grade classification applies to mixed lots.                                                                          | Standardize mixed lots to bulb and use the corresponding bulb, grade-specific modal price for comparisons.                                                                                |
-| 4   | 18 December 2026 | New crop must map to 2025–26 and Old crop to 2024–25.                                                                                                                  | These crop-year mappings are fixed client-approved mappings.                                                                   | Standardize crop-year values during cleaning; do not infer a different crop year from incomplete information.                                                                             |
-| 5   | 18 December 2026 | The main CURCUMIN column takes priority; remarks are used only when the main column is blank.                                                                          | Remarks are a fallback source, not an alternative when the main column contains a value.                                       | Read the main CURCUMIN column first and consult remarks only for blank main-column values; preserve source values for traceability.                                                       |
-| 6   | 18 December 2026 | Preserve the original purchase condition (Polished or Unpolished), even if the lot is polished later. Record later polishing separately.                               | Purchase condition describes the lot at purchase time and must not be changed by later processing activity.                    | Retain the purchase-time condition in the original transaction record and store subsequent polishing activity separately without overwriting the original condition.                      |
-| 7   | 18 December 2026 | All client decisions, assumptions and processing impacts must be explicitly documented in a separate Decision Log.                                                     | The log is the traceable record of the rules used to clean, classify, match and analyse the data.                              | Maintain this section as a separate project record and update it whenever the client confirms or changes a rule; link each decision to the relevant processing rule and validation check. |
-
-### Earlier Client Decisions Retained in the Log
-
-| Date             | Decision / Assumption                                                                                  | Processing impact                                                                                             |
-| ---------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| 15 December 2026 | Use the December 2025 opening balance available in the records.                                        | Use that balance as December 2025 opening stock and document its source; do not substitute an inferred value. |
-| 15 December 2026 | Standardize transaction descriptions while preserving their original wording.                          | Store the standardized category separately from the original transaction description.                         |
-| 15 December 2026 | Incomplete variety, grade or crop-year details are marked as Unknown.                                  | Do not infer missing details; flag Unknown values and avoid unsupported classifications.                      |
-| 15 December 2026 | Retain the existing monthly stock and sales report format unless there is a clear reason to change it. | Preserve the current report structure by default and document any justified changes.                          |
-
-## Project Risks
-
-1. Missing or inconsistent transaction details may affect classification and analysis.
-2. Separate bulb market prices may not be available for every trading date.
-3. Missing payment dates may affect buyer payment-delay calculations.
-4. Unclear polishing-cost information may affect holding-gain calculations.
-5. Missing public market data may limit daily price comparisons.
-6. Inconsistent source records may require documented corrections and client review.
-7. Incorrect separation of finger and bulb prices may lead to inaccurate market comparisons. This will be prevented through separate price comparison rules and validation checks.
-
-## BRD Measure Definitions, SQL Mapping, and Availability
-
-### Build command
-
-Run `python .\src\build_duckdb.py` from the project root. The script executes the documented SQL files in order and verifies that the expected result tables exist and contain rows.
-
-### Measure definitions
-
-| BRD measure | Definition | SQL file | Result table | Current status |
-|---|---|---|---|---|
-| Clean transaction data | Parse and standardize transaction dates, categories, quantities, rates, and amounts | `sql/01_clean_transactions.sql` | `transactions_clean` | Built: 2,476 rows |
-| Average purchase price | Total purchase amount divided by total converted quantity, grouped by month, turmeric type, and grade; simple average of source rates also retained | `sql/02_financial_measures.sql` | `purchase_price_monthly` | Built: 246 groups |
-| Average sale price by buyer | Total sale amount divided by total converted quantity, grouped by month, buyer code, turmeric type, and grade | `sql/02_financial_measures.sql` | `sale_price_by_buyer` | Built: 389 groups |
-| Buyer payment delay | Calendar days between sale transaction date and payment date | `sql/02_financial_measures.sql` | `payment_delay` | 510 sale records; missing and invalid dates require review |
-| Monthly stock movement | Purchases less sales by month, turmeric type, and crop year | `sql/02_financial_measures.sql` | `monthly_stock_movements` | Built: 108 groups; movements are not actual inventory balances |
-| Opening and closing stock | Opening balance plus purchases less sales, reconciled to verified stock records | `sql/02_financial_measures.sql` | `monthly_stock_movements` | Not verifiable until opening balances and inventory reconciliation are supplied |
-| Daily Erode market prices | Available daily minimum, maximum, and modal prices with market, variety, grade, date, unit, and source | `sql/03_market_measures.sql` | `market_prices_daily` | 314 rows; partial date coverage |
-| Daily Erode arrivals | Daily reported arrivals by market, commodity, date, quantity, and unit | `sql/03_market_measures.sql` | `market_arrivals_daily` | 314 rows; partial date coverage |
-| Weekly arrivals versus daily modal price | Sum reported arrivals and summarize available daily modal prices by market and week | `sql/03_market_measures.sql` | `weekly_arrivals_vs_prices` | 100 groups; coverage depends on available source records |
-| Transaction-to-market price gap | Transaction price minus the verified modal price for the same date, market, turmeric type, and grade | `sql/03_market_measures.sql` | `transaction_market_price_comparison` | Status table built; verified price gaps not yet calculated |
-| FIFO holding gain after costs | Sale proceeds compared with matched purchase-lot cost and market benchmark, less applicable holding and polishing costs | Not yet implemented as a verified calculation | Not yet available | Blocked by missing verified lot allocation, opening inventory, and cost basis |
-
-### Data limitations and assumptions
-
-- The source transaction files cover December 2025 through November 2026. Available Erode Agmarknet data begins on 25 March 2026, so market comparisons cannot cover the full transaction period.
-- Agmarknet variety and grade labels have not been verified as equivalent to the transaction turmeric types and grades. A verified crosswalk is required before calculating price gaps.
-- Do not infer a bulb modal price from 88% of finger modal price until the applicable client rule and matching conditions are implemented and verified.
-- The conversion of one bag to 70 kg is a working assumption and requires confirmation.
-- Crop-year mappings for `Old` and `New` are provisional. Numeric crop-year labels and missing values require clarification.
-- Missing payment dates and payment dates preceding sale dates must be reported explicitly rather than silently treated as valid delays.
-- Monthly purchase and sale movements do not establish physical stock balances without a verified opening balance and reconciliation.
-- FIFO holding gains must not be reported as calculated until purchase lots, inventory allocation, applicable costs, and market benchmarks can be verified.
-
-### Result-table validation
-
-The build script verifies that expected tables exist and contain rows. This does not prove that every measure is complete or that every result column is populated. Measure-specific checks must also examine missing values, invalid dates, matching status, units, and source coverage.
-
-Raw transaction and market source files must remain unchanged. Documented transformations belong in SQL; unresolved values and assumptions must remain visible in the results.

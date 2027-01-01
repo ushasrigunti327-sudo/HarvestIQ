@@ -110,9 +110,13 @@ LEFT JOIN prices p
    AND LOWER(TRIM(a.commodity)) = LOWER(TRIM(p.commodity));
 
 
--- 4. Transaction-to-market price comparison
--- Use actual amount / converted quantity, not source RATE alone.
--- Market/date match is necessary but does not prove type/grade equivalence.
+
+-- 4. Transaction-to-Erode same-date indicative price comparison
+-- Benchmark: Erode RM daily modal price, not the transaction's recorded market.
+-- Bulb reference: 88% of Erode modal price when no separate bulb price exists.
+-- Unknown turmeric types remain unbenchmarked.
+-- Variety/grade equivalence is not verified; results are indicative.
+
 CREATE OR REPLACE TABLE transaction_market_price_comparison AS
 WITH transaction_prices AS (
     SELECT
@@ -124,106 +128,100 @@ WITH transaction_prices AS (
         market AS transaction_market,
         quantity_qtl,
         amount_source,
-
         amount_source / NULLIF(quantity_qtl, 0)
             AS transaction_price_rs_qtl
-
     FROM transactions_clean
 ),
-market_matches AS (
+erode_prices AS (
     SELECT
-        t.txn_no,
-        t.txn_date,
-        t.txn_type,
-        t.turmeric_type,
-        t.grade,
-        t.transaction_market,
-        t.quantity_qtl,
-        t.amount_source,
-        t.transaction_price_rs_qtl,
-
-        p.modal_price_rs_qtl AS matched_modal_price_rs_qtl,
-        p.market_variety,
-        p.market_grade,
-        p.price_unit,
-
-        COUNT(p.price_date) OVER (
-            PARTITION BY t.txn_no, t.txn_date, t.txn_type,
-                         t.transaction_market, t.transaction_price_rs_qtl
-        ) AS match_count
-
-    FROM transaction_prices t
-    LEFT JOIN market_prices_daily p
-        ON p.price_date = t.txn_date
-       AND LOWER(TRIM(p.market)) = LOWER(TRIM(t.transaction_market))
-       AND LOWER(TRIM(p.commodity)) = 'turmeric'
+        price_date,
+        modal_price_rs_qtl,
+        market_variety,
+        market_grade,
+        price_unit,
+        COUNT(*) OVER (PARTITION BY price_date) AS match_count
+    FROM market_prices_daily
+    WHERE LOWER(TRIM(market)) = 'erode rm'
+      AND LOWER(TRIM(commodity)) = 'turmeric'
 )
 SELECT
-    txn_no,
-    txn_date,
-    txn_type,
-    turmeric_type,
-    grade,
-    transaction_market,
-    quantity_qtl,
-    amount_source,
-    transaction_price_rs_qtl,
-    matched_modal_price_rs_qtl,
+    t.txn_no,
+    t.txn_date,
+    t.txn_type,
+    t.turmeric_type,
+    t.grade,
+    t.transaction_market,
+    t.quantity_qtl,
+    t.amount_source,
+    t.transaction_price_rs_qtl,
+    p.modal_price_rs_qtl AS erode_modal_price_rs_qtl,
 
     CASE
-        WHEN transaction_price_rs_qtl IS NOT NULL
-         AND matched_modal_price_rs_qtl IS NOT NULL
-         AND match_count = 1
-         AND LOWER(TRIM(COALESCE(price_unit, ''))) IN
+        WHEN t.turmeric_type = 'FINGER'
+            THEN p.modal_price_rs_qtl
+        WHEN t.turmeric_type = 'BULB'
+            THEN p.modal_price_rs_qtl * 0.88
+        ELSE NULL
+    END AS benchmark_price_rs_qtl,
+
+    CASE
+        WHEN t.transaction_price_rs_qtl IS NOT NULL
+         AND p.modal_price_rs_qtl IS NOT NULL
+         AND p.match_count = 1
+         AND LOWER(TRIM(COALESCE(p.price_unit, ''))) IN
              ('rs./quintal', 'rs/quintal', 'rs per quintal')
-        THEN transaction_price_rs_qtl - matched_modal_price_rs_qtl
+         AND t.turmeric_type IN ('FINGER', 'BULB')
+        THEN t.transaction_price_rs_qtl -
+            CASE
+                WHEN t.turmeric_type = 'FINGER'
+                    THEN p.modal_price_rs_qtl
+                WHEN t.turmeric_type = 'BULB'
+                    THEN p.modal_price_rs_qtl * 0.88
+            END
         ELSE NULL
     END AS price_gap_rs_qtl,
 
-    market_variety,
-    market_grade,
+    p.market_variety,
+    p.market_grade,
+    'Erode RM' AS benchmark_market,
 
     CASE
-        WHEN txn_date IS NULL
+        WHEN t.txn_date IS NULL
             THEN 'MISSING TRANSACTION DATE'
-        WHEN transaction_market IS NULL
-          OR TRIM(transaction_market) = ''
-            THEN 'MISSING TRANSACTION MARKET'
-        WHEN quantity_qtl IS NULL OR quantity_qtl <= 0
+        WHEN t.quantity_qtl IS NULL OR t.quantity_qtl <= 0
             THEN 'INVALID QUANTITY'
-        WHEN amount_source IS NULL
+        WHEN t.amount_source IS NULL
             THEN 'MISSING TRANSACTION AMOUNT'
-        WHEN match_count = 0
-            THEN 'NO EXACT MARKET AND DATE MATCH'
-        WHEN match_count > 1
-            THEN 'MULTIPLE MARKET PRICE MATCHES'
-        WHEN matched_modal_price_rs_qtl IS NULL
-            THEN 'MISSING MODAL PRICE'
-        WHEN LOWER(TRIM(COALESCE(price_unit, ''))) NOT IN
+        WHEN p.price_date IS NULL
+            THEN 'NO SAME-DATE ERODE PRICE'
+        WHEN p.match_count > 1
+            THEN 'MULTIPLE ERODE PRICE RECORDS'
+        WHEN p.modal_price_rs_qtl IS NULL
+            THEN 'MISSING ERODE MODAL PRICE'
+        WHEN LOWER(TRIM(COALESCE(p.price_unit, ''))) NOT IN
              ('rs./quintal', 'rs/quintal', 'rs per quintal')
             THEN 'PRICE UNIT NEEDS REVIEW'
-        WHEN turmeric_type NOT IN ('FINGER', 'BULB')
-            THEN 'INDICATIVE GAP; TURMERIC TYPE UNVERIFIED'
-        ELSE 'INDICATIVE GAP; VARIETY AND GRADE UNVERIFIED'
+        WHEN t.turmeric_type NOT IN ('FINGER', 'BULB')
+            THEN 'NO BENCHMARK; TURMERIC TYPE UNKNOWN'
+        ELSE 'INDICATIVE; VARIETY AND GRADE NOT VERIFIED'
     END AS comparison_status,
 
-    'Exact market/date match only; verify turmeric type and grade before '
-        || 'using the gap as a BRD-compliant comparison'
+    'Same-date Erode RM benchmark; bulb reference uses 88% of modal '
+        || 'price. Agmarknet variety/grade equivalence is not verified.'
         AS limitation
 
-FROM market_matches;
+FROM transaction_prices t
+LEFT JOIN erode_prices p
+    ON p.price_date = t.txn_date;
 
 
--- 5. Update the existing BRD measure tracker
--- Exact market/date matching currently produces no verified price gaps.
--- Do not infer aliases between transaction and Agmarknet market names.
+-- 5. Update BRD measure tracking
 UPDATE measure_availability
 SET
-    status = 'UNAVAILABLE; NO EXACT MARKET/DATE MATCH',
+    status = 'INDICATIVE; GRADE NOT VERIFIED',
     result_table_or_reason =
-        'transaction_market_price_comparison contains 2476 transaction '
-        || 'rows, but no exact transaction-market/date matches were found. '
-        || 'Transaction market names differ from Agmarknet market names. '
-        || 'Confirm an approved market mapping and verify turmeric type '
-        || 'and grade before calculating BRD-compliant price gaps.'
+        'transaction_market_price_comparison uses same-date Erode RM '
+        || 'modal prices. Finger uses the modal price; bulb uses 88% '
+        || 'when a separate bulb price is unavailable. Unknown types '
+        || 'remain unbenchmarked. Variety/grade equivalence is unverified.'
 WHERE measure_name = 'Transaction-to-Erode market price gap';

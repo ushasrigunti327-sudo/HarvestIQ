@@ -75,8 +75,6 @@ SELECT
         WHEN txn_type = 'SALE' THEN -quantity_qtl
         ELSE 0
     END) AS net_movement_qtl,
-    CAST(NULL AS DOUBLE) AS opening_stock_qtl,
-    CAST(NULL AS DOUBLE) AS closing_stock_qtl,
     'OPENING STOCK NOT VERIFIED; MOVEMENT IS NOT INVENTORY BALANCE'
         AS stock_status
 FROM transactions_clean
@@ -104,3 +102,35 @@ FROM (VALUES
     ('Weekly arrivals versus daily modal price', 'SOURCE COVERAGE LIMITED',
      'Available Agmarknet Erode data begins 2026-03-25')
 ) AS v(measure_name, status, result_table_or_reason);
+-- Financial data quality: flag source amount/rate inconsistencies.
+-- This is a review flag, not proof that a source transaction is wrong.
+-- Assumes rate is per quintal and amount is the transaction total.
+-- Do not modify source values based on this check alone.
+
+CREATE OR REPLACE TABLE financial_consistency_review AS
+SELECT
+    txn_no,
+    txn_date,
+    txn_type,
+    turmeric_type,
+    grade,
+    quantity_source,
+    source_unit,
+    quantity_qtl,
+    rate_source,
+    amount_source,
+    quantity_qtl * rate_source AS expected_amount_from_rate,
+    amount_source - (quantity_qtl * rate_source) AS amount_difference,
+    CASE
+        WHEN quantity_qtl IS NULL OR quantity_qtl <= 0
+            THEN 'REVIEW_INVALID_QUANTITY'
+        WHEN rate_source IS NULL OR amount_source IS NULL
+            THEN 'REVIEW_MISSING_RATE_OR_AMOUNT'
+        WHEN ABS(amount_source - quantity_qtl * rate_source)
+             > GREATEST(1.0, ABS(amount_source) * 0.01)
+            THEN 'REVIEW_RATE_AMOUNT_MISMATCH'
+        ELSE 'PASS_DIAGNOSTIC_ONLY'
+    END AS consistency_status,
+    source_file,
+    source_row_number
+FROM transactions_clean;

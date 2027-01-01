@@ -21,6 +21,7 @@ EXPECTED_TABLES = [
     "market_arrivals_daily",
     "weekly_arrivals_vs_prices",
     "transaction_market_price_comparison",
+    "financial_consistency_review",
 ]
 
 def main():
