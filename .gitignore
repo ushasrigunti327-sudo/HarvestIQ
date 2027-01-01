@@ -4,6 +4,8 @@ __pycache__/
 .env
 
 # HarvestIQ client data - keep private
-data/raw/
+data/raw/*
+!data/raw/agmarknet_erode_turmeric.csv
+!data/raw/agmarknet_nizamabad_turmeric.csv
 data/processed/
 data/private/
